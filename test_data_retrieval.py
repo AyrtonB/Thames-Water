@@ -11,17 +11,19 @@ load_dotenv()
 
 
 @pytest.mark.skipif(
-    not all(os.environ.get(key) for key in ("EMAIL", "PASSWORD", "ACCOUNT_NUMBER", "METER")),
+    not all(os.environ.get(key) for key in ("EMAIL", "PASSWORD")),
     reason="Thames Water credentials are not configured",
 )
 def test_hourly_reading_retrieval():
     email = os.environ['EMAIL']
     password = os.environ['PASSWORD']
-    account_number = os.environ['ACCOUNT_NUMBER']
-    meter = os.environ['METER']
 
-    thames_water = ThamesWater(email=email, password=password, account_number=account_number)
+    thames_water = ThamesWater(email=email, password=password)
 
+    assert thames_water.account_number
+    assert thames_water.meter_serials
+
+    meter = os.environ.get('METER') or thames_water.meter_serials[0]
     start = datetime.date(2025, 2, 11)
     end = datetime.date(2025, 2, 16)
 

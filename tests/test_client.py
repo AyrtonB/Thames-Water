@@ -1,4 +1,5 @@
 import datetime
+import json
 from unittest.mock import patch
 
 from thameswaterclient import (
@@ -9,9 +10,28 @@ from thameswaterclient import (
 )
 
 
+ACCOUNT_HTML = (
+    "<script>TW.bus.account="
+    + json.dumps(
+        {
+            "Number": "900035420628",
+            "Meters": [
+                {
+                    "DeviceID": "34510998",
+                    "ManuSerialNumber": "310065770",
+                    "MeterMode": "SMART",
+                }
+            ],
+        }
+    )
+    + ";</script>"
+)
+
+
 class FakeResponse:
-    def __init__(self, payload):
+    def __init__(self, payload=None, text=""):
         self._payload = payload
+        self.text = text
 
     def raise_for_status(self):
         return None
@@ -20,9 +40,15 @@ class FakeResponse:
         return self._payload
 
 
-def make_client():
-    with patch.object(ThamesWater, "_authenticate", return_value=None):
-        return ThamesWater(email="user@example.com", password="secret", account_number=123456789)
+def make_client(account_number=None):
+    with patch.object(ThamesWater, "_authenticate", return_value=None), patch.object(
+        ThamesWater, "_load_account_details", return_value=None
+    ):
+        return ThamesWater(
+            email="user@example.com",
+            password="secret",
+            account_number=account_number,
+        )
 
 
 def usage_payload(lines):
@@ -47,6 +73,26 @@ def usage_payload(lines):
 def test_session_has_browser_user_agent():
     client = make_client()
     assert client.s.headers["user-agent"] == BROWSER_USER_AGENT
+
+
+def test_load_account_details_discovers_account_number_and_meter_serials():
+    client = make_client()
+
+    with patch.object(client.s, "get", return_value=FakeResponse(text=ACCOUNT_HTML)):
+        client._load_account_details()
+
+    assert client.account_number == 900035420628
+    assert client.meter_serials == ["310065770"]
+
+
+def test_load_account_details_keeps_explicit_account_number():
+    client = make_client(account_number=123456789012)
+
+    with patch.object(client.s, "get", return_value=FakeResponse(text=ACCOUNT_HTML)):
+        client._load_account_details()
+
+    assert client.account_number == 123456789012
+    assert client.meter_serials == ["310065770"]
 
 
 def test_get_meter_usage_uses_granularity_and_parses_continuous_flow():
