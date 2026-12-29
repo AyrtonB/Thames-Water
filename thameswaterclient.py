@@ -10,6 +10,13 @@ from dataclasses import dataclass, field
 import requests
 
 
+BROWSER_USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/132.0.0.0 Safari/537.36"
+)
+
+
 @dataclass
 class Line:
     Label: str
@@ -17,6 +24,7 @@ class Line:
     Read: float
     IsEstimated: bool
     MeterSerialNumberHis: str
+    continuousFlow: float = 0.0
 
 @dataclass
 class MeterUsage:
@@ -51,6 +59,7 @@ class ThamesWater:
         client_id: str = 'cedfde2d-79a7-44fd-9833-cae769640d3d'  # specific to Thames Water
     ):
         self.s = requests.session()
+        self.s.headers.update({"user-agent": BROWSER_USER_AGENT})
         self.account_number = account_number
         self.client_id = client_id
 
@@ -102,7 +111,7 @@ class ThamesWater:
         }
 
         headers = {
-            'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36',
+            'user-agent': BROWSER_USER_AGENT,
             'x-csrf-token': csrf_token
         }
 
@@ -113,7 +122,7 @@ class ThamesWater:
         url = 'https://login.thameswater.co.uk/identity.thameswater.co.uk/B2C_1_tw_website_signin/api/CombinedSigninAndSignup/confirmed'
 
         headers = {
-            'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36'
+            'user-agent': BROWSER_USER_AGENT
         }
 
         params = {
@@ -134,7 +143,7 @@ class ThamesWater:
 
         headers = {
             'content-type': 'application/x-www-form-urlencoded;charset=utf-8',
-            'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36'
+            'user-agent': BROWSER_USER_AGENT
         }
 
         data = {
@@ -189,7 +198,7 @@ class ThamesWater:
         }
 
         headers = {
-            'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36',
+            'user-agent': BROWSER_USER_AGENT,
             'content-type': 'application/x-www-form-urlencoded'
         }
 
@@ -234,13 +243,13 @@ class ThamesWater:
             'endDate': end.day,
             'endMonth': end.month,
             'endYear': end.year,
-            'granularity': 'H',
+            'granularity': granularity,
             'premiseId': '',
             'isForC4C': 'false'
         }
 
         headers = {
-            'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36',
+            'user-agent': BROWSER_USER_AGENT,
             'Referer': 'https://myaccount.thameswater.co.uk/mydashboard/my-meters-usage',
             'X-Requested-With': 'XMLHttpRequest',
         }
@@ -249,7 +258,7 @@ class ThamesWater:
         r.raise_for_status()
 
         data = r.json()
-        data["Lines"] = [Line(**line) for line in data["Lines"]]
+        data["Lines"] = [Line(**line) for line in (data["Lines"] or [])]
         return MeterUsage(**data)
     
 
