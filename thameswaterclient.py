@@ -1,13 +1,21 @@
 import os
+import json
 import uuid
 import base64
 import hashlib
 import zoneinfo
 import datetime
-from typing import Optional, Literal
+from typing import Optional, Literal, Union
 from dataclasses import dataclass, field
 
 import requests
+
+
+BROWSER_USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/132.0.0.0 Safari/537.36"
+)
 
 
 @dataclass
@@ -17,6 +25,7 @@ class Line:
     Read: float
     IsEstimated: bool
     MeterSerialNumberHis: str
+    continuousFlow: float = 0.0
 
 @dataclass
 class MeterUsage:
@@ -47,14 +56,36 @@ class ThamesWater:
         self, 
         email: str,
         password: str,
-        account_number: int,
+        account_number: Optional[int] = None,
         client_id: str = 'cedfde2d-79a7-44fd-9833-cae769640d3d'  # specific to Thames Water
     ):
         self.s = requests.session()
+        self.s.headers.update({"user-agent": BROWSER_USER_AGENT})
         self.account_number = account_number
         self.client_id = client_id
+        self.meter_serials: list[str] = []
 
         self._authenticate(email, password)
+        self._load_account_details()
+
+    def _load_account_details(self):
+        url = 'https://myaccount.thameswater.co.uk/mydashboard/my-meters-usage'
+        r = self.s.get(url)
+        r.raise_for_status()
+
+        marker = 'TW.bus.account='
+        marker_index = r.text.find(marker)
+        if marker_index == -1:
+            return
+
+        account, _ = json.JSONDecoder().raw_decode(r.text, marker_index + len(marker))
+        if self.account_number is None and account.get('Number'):
+            self.account_number = int(account['Number'])
+        self.meter_serials = [
+            meter['ManuSerialNumber']
+            for meter in account.get('Meters', [])
+            if meter.get('ManuSerialNumber')
+        ]
 
     def _generate_pkce(self):
         self.pkce_verifier = base64.urlsafe_b64encode(os.urandom(32)).decode('utf-8').rstrip("=")
@@ -102,7 +133,7 @@ class ThamesWater:
         }
 
         headers = {
-            'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36',
+            'user-agent': BROWSER_USER_AGENT,
             'x-csrf-token': csrf_token
         }
 
@@ -113,7 +144,7 @@ class ThamesWater:
         url = 'https://login.thameswater.co.uk/identity.thameswater.co.uk/B2C_1_tw_website_signin/api/CombinedSigninAndSignup/confirmed'
 
         headers = {
-            'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36'
+            'user-agent': BROWSER_USER_AGENT
         }
 
         params = {
@@ -134,7 +165,7 @@ class ThamesWater:
 
         headers = {
             'content-type': 'application/x-www-form-urlencoded;charset=utf-8',
-            'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36'
+            'user-agent': BROWSER_USER_AGENT
         }
 
         data = {
@@ -189,7 +220,7 @@ class ThamesWater:
         }
 
         headers = {
-            'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36',
+            'user-agent': BROWSER_USER_AGENT,
             'content-type': 'application/x-www-form-urlencoded'
         }
 
@@ -209,7 +240,10 @@ class ThamesWater:
         self._refresh_oauth2_token_b2c_1_tw_website_signin()
 
         self.s.get('https://myaccount.thameswater.co.uk/mydashboard')
-        self.s.get(f'https://myaccount.thameswater.co.uk/mydashboard/my-meters-usage?contractAccountNumber={self.account_number}')
+        meters_usage_url = 'https://myaccount.thameswater.co.uk/mydashboard/my-meters-usage'
+        if self.account_number is not None:
+            meters_usage_url += f'?contractAccountNumber={self.account_number}'
+        self.s.get(meters_usage_url)
         r = self.s.get('https://myaccount.thameswater.co.uk/twservice/Account/SignIn?useremail=')
         state = r.url.split('&state=')[1].split('&nonce=')[0].replace('%3d', '=')
         id_token = r.text.split("id='id_token' value='")[1].split("'/>")[0]
@@ -219,7 +253,7 @@ class ThamesWater:
 
     def get_meter_usage(
         self, 
-        meter: int, 
+        meter: Union[int, str], 
         start: datetime.datetime, 
         end: datetime.datetime,
         granularity: Literal['H', 'D', 'M'] = 'H'
@@ -234,13 +268,13 @@ class ThamesWater:
             'endDate': end.day,
             'endMonth': end.month,
             'endYear': end.year,
-            'granularity': 'H',
+            'granularity': granularity,
             'premiseId': '',
             'isForC4C': 'false'
         }
 
         headers = {
-            'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36',
+            'user-agent': BROWSER_USER_AGENT,
             'Referer': 'https://myaccount.thameswater.co.uk/mydashboard/my-meters-usage',
             'X-Requested-With': 'XMLHttpRequest',
         }
@@ -249,7 +283,7 @@ class ThamesWater:
         r.raise_for_status()
 
         data = r.json()
-        data["Lines"] = [Line(**line) for line in data["Lines"]]
+        data["Lines"] = [Line(**line) for line in (data["Lines"] or [])]
         return MeterUsage(**data)
     
 
